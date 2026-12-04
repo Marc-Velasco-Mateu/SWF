@@ -1,0 +1,18 @@
+name: research
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - xarray
+  - netcdf4
+  - h5netcdf
+  - matplotlib
+  - scikit-learn
+  - pyyaml
+  - jupyterlab
+  - ipykernel

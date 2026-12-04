@@ -1,0 +1,9 @@
+data:
+  raw: "/path/to/raw/data"
+  processed: "/path/to/processed/data"
+
+results:
+  root: "/path/to/project/results"
+
+logs:
+  root: "/path/to/project/logs"
