@@ -14,7 +14,7 @@
 # files, so the job can simply be re-submitted to resume or to fill gaps.
 #
 # Usage (Slurm does not create the output directory, so create logs/ first):
-#   cd ~/projects/SWF && mkdir -p logs && sbatch scripts/download_windsat.slurm
+#   cd ~/projects/SWF && mkdir -p logs && sbatch slurm/download_windsat.slurm
 #
 # See notebooks/01_Data_download.ipynb for the rationale and dataset description.
 

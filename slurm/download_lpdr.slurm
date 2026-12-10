@@ -17,7 +17,7 @@
 #   4. Cleanup : remove tarball and extract folder only if every step succeeded.
 #
 # Usage (Slurm does not create the output directory, so create logs/ first):
-#   cd ~/projects/SWF && mkdir -p logs && sbatch scripts/download_lpdr.slurm
+#   cd ~/projects/SWF && mkdir -p logs && sbatch slurm/download_lpdr.slurm
 #
 # See notebooks/01_Data_download.ipynb for the rationale and dataset description.
 
