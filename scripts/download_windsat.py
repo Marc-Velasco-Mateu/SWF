@@ -13,6 +13,7 @@ For each day:
 
 Downloads are streamed to <name>.part, checked against Content-Length and opened with
 netCDF4 before being renamed to the final name, so a final .nc file is always complete.
+The download logic is shared with other downloaders in download_utils.py.
 
 Exit code is 1 only if some download failed; dates missing on the server do not count.
 
@@ -25,36 +26,14 @@ Example:
 import argparse
 import os
 import sys
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, timedelta
 
 import netCDF4
-import requests
+
+from download_utils import log, run_downloads, setup_umask, summarize
 
 FILE_PATTERN = "RSS_WINDSAT_DAILY_TBTOA_MAPS_{:%Y_%m_%d}.nc"
-CHUNK_SIZE = 1024 * 1024  # 1 MB
-TIMEOUT = 60  # seconds, for connect and for each read
-MAX_RETRIES = 3  # retries after the first attempt
-LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
-
-_log_lock = threading.Lock()
-_thread_local = threading.local()
-
-
-def log(msg):
-    """Print a timestamped line; the lock keeps lines from different threads apart."""
-    with _log_lock:
-        print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
-
-
-def get_session():
-    """One requests.Session per worker thread (sessions are not thread-safe)."""
-    if not hasattr(_thread_local, "session"):
-        _thread_local.session = requests.Session()
-    return _thread_local.session
 
 
 def is_valid_netcdf(path):
@@ -64,67 +43,6 @@ def is_valid_netcdf(path):
             return True
     except Exception:
         return False
-
-
-def remove_if_exists(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-
-
-def download(url, final_path, sleep):
-    """Download url to final_path through a .part file.
-
-    Returns (status, nbytes) with status in {"downloaded", "missing", "failed"}.
-    """
-    part_path = final_path + ".part"
-    name = os.path.basename(final_path)
-    for attempt in range(MAX_RETRIES + 1):
-        if attempt > 0:
-            wait = 2 ** attempt  # 2, 4, 8 s
-            log(f"{name}: retry {attempt}/{MAX_RETRIES} in {wait} s")
-            time.sleep(wait)
-        try:
-            with get_session().get(url, stream=True, timeout=TIMEOUT) as resp:
-                if resp.status_code == 404:
-                    return "missing", 0
-                resp.raise_for_status()
-                expected = resp.headers.get("Content-Length")
-                nbytes = 0
-                with open(part_path, "wb") as f:
-                    for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
-                        f.write(chunk)
-                        nbytes += len(chunk)
-            if expected is not None and nbytes != int(expected):
-                raise IOError(f"size mismatch: got {nbytes} B, Content-Length {expected} B")
-            if not is_valid_netcdf(part_path):
-                raise IOError("downloaded file does not open with netCDF4")
-            os.replace(part_path, final_path)
-            return "downloaded", nbytes
-        except Exception as exc:
-            remove_if_exists(part_path)
-            log(f"{name}: attempt {attempt + 1}/{MAX_RETRIES + 1} failed: {exc}")
-        finally:
-            time.sleep(sleep)  # be polite to the server after every request
-    return "failed", 0
-
-
-def process_day(day, dest, base_url, sleep):
-    """Skip, or (re)download, the file of one day. Returns (day, status, nbytes, seconds)."""
-    t0 = time.time()
-    name = FILE_PATTERN.format(day)
-    final_path = os.path.join(dest, name)
-    remove_if_exists(final_path + ".part")  # leftover from an interrupted run
-
-    if os.path.exists(final_path):
-        if is_valid_netcdf(final_path):
-            return day, "skipped", 0, time.time() - t0
-        log(f"{name}: local file is corrupt or truncated, deleting and downloading again")
-        os.remove(final_path)
-
-    status, nbytes = download(base_url + name, final_path, sleep)
-    return day, status, nbytes, time.time() - t0
 
 
 def parse_args():
@@ -146,7 +64,7 @@ def parse_args():
 
 
 def main():
-    os.umask(0o002)  # group-writable files in the shared databases folder
+    setup_umask()
     args = parse_args()
     os.makedirs(args.dest, exist_ok=True)
 
@@ -156,54 +74,16 @@ def main():
     log(f"Destination: {args.dest}")
     log(f"Workers: {args.workers}, sleep: {args.sleep} s")
 
-    counts = {"downloaded": 0, "skipped": 0, "missing": 0, "failed": 0}
-    missing, failed = [], []
-    total_bytes = 0
+    tasks = [{"key": d,
+              "url": args.base_url + FILE_PATTERN.format(d),
+              "final_path": os.path.join(args.dest, FILE_PATTERN.format(d)),
+              "sleep": args.sleep,
+              "validate": is_valid_netcdf,
+              "invalid_msg": "downloaded file does not open with netCDF4"}
+             for d in days]
     t_start = time.time()
-
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(process_day, d, args.dest, args.base_url, args.sleep) for d in days]
-        for done, fut in enumerate(as_completed(futures), start=1):
-            day, status, nbytes, seconds = fut.result()
-            counts[status] += 1
-            total_bytes += nbytes
-            if status == "missing":
-                missing.append(day)
-                msg = "not available on server"
-            elif status == "failed":
-                failed.append(day)
-                msg = f"FAILED after {MAX_RETRIES + 1} attempts"
-            elif status == "downloaded":
-                msg = f"downloaded {nbytes / 1e6:.1f} MB in {seconds:.0f} s"
-            else:
-                msg = "skipped (already valid)"
-            log(f"[{done}/{len(days)}] {day}: {msg}")
-
-    missing.sort()
-    failed.sort()
-    elapsed = time.time() - t_start
-    log("=" * 60)
-    log(f"Summary for {args.start} .. {args.end} ({elapsed / 3600:.2f} h)")
-    log(f"  downloaded           : {counts['downloaded']}")
-    log(f"  skipped (valid)      : {counts['skipped']}")
-    log(f"  missing on server    : {counts['missing']}")
-    log(f"  failed               : {counts['failed']}")
-    log(f"  total downloaded     : {total_bytes / 1e9:.2f} GB")
-    if missing:
-        log(f"  missing dates: {', '.join(str(d) for d in missing)}")
-    if failed:
-        log(f"  failed dates : {', '.join(str(d) for d in failed)}")
-
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    report = LOG_DIR / f"windsat_missing_{args.start}_{args.end}.txt"
-    with open(report, "w") as f:
-        f.write("# missing on server (404)\n")
-        f.writelines(f"{d}\n" for d in missing)
-        f.write("# failed\n")
-        f.writelines(f"{d}\n" for d in failed)
-    log(f"Missing/failed dates written to {report}")
-
-    sys.exit(1 if failed else 0)
+    results = run_downloads(tasks, args.workers)
+    sys.exit(summarize(results, args.start, args.end, "windsat_missing", time.time() - t_start))
 
 
 if __name__ == "__main__":
