@@ -16,7 +16,7 @@
 # Usage (Slurm does not create the output directory, so create logs/ first):
 #   cd ~/projects/SWF && mkdir -p logs && sbatch slurm/download_gwp.slurm
 #
-# See notebooks/01_Data_download.ipynb (section 4) for the dataset description and checks.
+# See notebooks/01_Data_download.ipynb (section 3) for the dataset description and checks.
 
 set -euo pipefail
 umask 002

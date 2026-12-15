@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=windsat_download
-#SBATCH --array=0-2%3
+#SBATCH --array=0-1%2
 #SBATCH --partition=normal
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
@@ -8,7 +8,7 @@
 #SBATCH --time=2-00:00:00
 #SBATCH --output=logs/%x_%A_%a.out
 #
-# Download the filtered RSS WindSat daily TB maps (0.25 deg) for 2017-2019, one array
+# Download the unfiltered RSS WindSat daily TB maps (0.25 deg) for 2017-2018, one array
 # task per year, flat into $DEST (no per-year subfolders). Each task runs
 # scripts/download_windsat.py with $WORKERS parallel downloads; the script skips valid
 # files, so the job can simply be re-submitted to resume or to fill gaps.
@@ -21,12 +21,12 @@
 set -euo pipefail
 umask 002
 
-YEARS=(2017 2018 2019)
+YEARS=(2017 2018)
 YEAR="${YEARS[${SLURM_ARRAY_TASK_ID:?SLURM_ARRAY_TASK_ID is not set; submit with sbatch}]}"
 
-BASE_URL="https://data.remss.com/TB/intercalibration/windsat_TB_maps_daily_025deg/"
-DEST="/media/disk/databases/Windsat/Daily_TBToA"
-WORKERS=4             # parallel downloads per task (3 tasks -> 12 connections); lower if the server complains
+BASE_URL="https://data.remss.com/TB/intercalibration/windsat_TB_maps_daily_025deg_unfiltered/"
+DEST="/media/disk/databases/Windsat/Daily_TBToA_unfiltered"
+WORKERS=4             # parallel downloads per task (2 tasks -> 8 connections); lower if the server complains
 
 HOST="$(hostname)"
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$HOST] [$YEAR] $*"; }

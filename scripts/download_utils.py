@@ -1,11 +1,18 @@
 """Shared helpers for the robust HTTP downloaders in this folder.
 
-Used by download_windsat.py and download_gwp.py. Each file is handled as one task:
+Used by download_windsat.py, download_gwp.py and validation/download_mod44w.py. Each file is handled as one task:
 
   - the local file exists and passes `validate(path)` -> skipped;
   - the local file exists but fails validation      -> deleted and downloaded again;
   - the server answers 404                          -> "missing on server" (no retry);
-  - any other error                                 -> up to MAX_RETRIES retries with backoff.
+  - transient network error (timeout, connection error or truncated transfer, HTTP 5xx
+    or 429)                                         -> up to MAX_RETRIES retries with backoff;
+  - downloaded file fails validation                -> retried only if the task has
+                                                       retry_invalid=True (the default);
+  - HTTP 401/403, or `validate` raising FatalDownloadError (e.g. an HTML login page
+    instead of the data file)                       -> the whole run is aborted at once:
+                                                       run_downloads raises FatalDownloadError;
+  - any other error (other 4xx, local I/O, ...)     -> "failed", no retry.
 
 Downloads are streamed to <name>.part, checked against Content-Length and validated
 before being renamed (os.replace) to the final name, so a final file is always complete.
@@ -28,7 +35,21 @@ MAX_RETRIES = 3  # retries after the first attempt
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
 
 _log_lock = threading.Lock()
+_abort = threading.Event()   # set when a FatalDownloadError aborts the run
 _thread_local = threading.local()
+_session_factory = requests.Session
+
+
+class FatalDownloadError(Exception):
+    """An error that retries cannot fix and that affects every file (e.g. authentication).
+
+    Raised by a `validate` function or for HTTP 401/403: run_downloads stops all downloads
+    and re-raises it.
+    """
+
+
+class _TransientError(Exception):
+    """A network error worth retrying."""
 
 
 def setup_umask():
@@ -42,10 +63,20 @@ def log(msg):
         print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
 
+def set_session_factory(factory):
+    """Use `factory()` instead of requests.Session() to create each thread's session.
+
+    For servers that need authentication, e.g. earthaccess.get_requests_https_session
+    for NASA Earthdata. Call it before run_downloads.
+    """
+    global _session_factory
+    _session_factory = factory
+
+
 def get_session():
     """One requests.Session per worker thread (sessions are not thread-safe)."""
     if not hasattr(_thread_local, "session"):
-        _thread_local.session = requests.Session()
+        _thread_local.session = _session_factory()
     return _thread_local.session
 
 
@@ -56,46 +87,75 @@ def remove_if_exists(path):
         pass
 
 
-def download_file(url, final_path, sleep, validate, invalid_msg="downloaded file is not valid"):
+def download_file(url, final_path, sleep, validate, invalid_msg="downloaded file is not valid",
+                  retry_invalid=True):
     """Download url to final_path through a .part file.
 
-    `validate(path) -> bool` is applied to the .part file before it is renamed.
+    `validate(path) -> bool` is applied to the .part file before it is renamed; it may raise
+    FatalDownloadError, which is propagated without retry. Only transient network errors
+    (and, if retry_invalid, failed validation) are retried.
     Returns (status, nbytes) with status in {"downloaded", "missing", "failed"}.
     """
     part_path = final_path + ".part"
     name = os.path.basename(final_path)
     for attempt in range(MAX_RETRIES + 1):
+        if _abort.is_set():
+            return "failed", 0
         if attempt > 0:
             wait = 2 ** attempt  # 2, 4, 8 s
             log(f"{name}: retry {attempt}/{MAX_RETRIES} in {wait} s")
             time.sleep(wait)
         try:
-            with get_session().get(url, stream=True, timeout=TIMEOUT) as resp:
-                if resp.status_code == 404:
-                    return "missing", 0
-                resp.raise_for_status()
-                expected = resp.headers.get("Content-Length")
-                nbytes = 0
-                with open(part_path, "wb") as f:
-                    for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
-                        f.write(chunk)
-                        nbytes += len(chunk)
+            try:
+                with get_session().get(url, stream=True, timeout=TIMEOUT) as resp:
+                    if resp.status_code == 404:
+                        return "missing", 0
+                    if resp.status_code in (401, 403):
+                        raise FatalDownloadError(f"{name}: HTTP {resp.status_code} from {resp.url}: "
+                                                 f"authentication or authorization problem")
+                    if resp.status_code >= 500 or resp.status_code == 429:
+                        raise _TransientError(f"HTTP {resp.status_code}")
+                    resp.raise_for_status()
+                    expected = resp.headers.get("Content-Length")
+                    nbytes = 0
+                    with open(part_path, "wb") as f:
+                        for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
+                            if _abort.is_set():
+                                raise RuntimeError("run aborted")
+                            f.write(chunk)
+                            nbytes += len(chunk)
+            except (requests.Timeout, requests.ConnectionError,
+                    requests.exceptions.ChunkedEncodingError) as exc:
+                raise _TransientError(f"{type(exc).__name__}: {exc}") from exc
             if expected is not None and nbytes != int(expected):
-                raise IOError(f"size mismatch: got {nbytes} B, Content-Length {expected} B")
+                raise _TransientError(f"size mismatch: got {nbytes} B, Content-Length {expected} B")
             if not validate(part_path):
-                raise IOError(invalid_msg)
+                if not retry_invalid:
+                    raise RuntimeError(invalid_msg)
+                raise _TransientError(invalid_msg)
             os.replace(part_path, final_path)
             return "downloaded", nbytes
-        except Exception as exc:
+        except FatalDownloadError:
+            remove_if_exists(part_path)
+            raise
+        except _TransientError as exc:
             remove_if_exists(part_path)
             log(f"{name}: attempt {attempt + 1}/{MAX_RETRIES + 1} failed: {exc}")
+        except Exception as exc:
+            remove_if_exists(part_path)
+            log(f"{name}: failed (not retried): {type(exc).__name__}: {exc}")
+            return "failed", 0
         finally:
             time.sleep(sleep)  # be polite to the server after every request
     return "failed", 0
 
 
-def ensure_file(key, url, final_path, sleep, validate, invalid_msg="downloaded file is not valid"):
-    """Skip, or (re)download, one file. Returns (key, status, nbytes, seconds)."""
+def ensure_file(key, url, final_path, sleep, validate, invalid_msg="downloaded file is not valid",
+                retry_invalid=True):
+    """Skip, or (re)download, one file. Returns (key, status, nbytes, seconds).
+
+    FatalDownloadError from `validate` (also on an existing local file) is propagated.
+    """
     t0 = time.time()
     name = os.path.basename(final_path)
     remove_if_exists(final_path + ".part")  # leftover from an interrupted run
@@ -106,7 +166,7 @@ def ensure_file(key, url, final_path, sleep, validate, invalid_msg="downloaded f
         log(f"{name}: local file is corrupt or truncated, deleting and downloading again")
         os.remove(final_path)
 
-    status, nbytes = download_file(url, final_path, sleep, validate, invalid_msg)
+    status, nbytes = download_file(url, final_path, sleep, validate, invalid_msg, retry_invalid)
     return key, status, nbytes, time.time() - t0
 
 
@@ -114,18 +174,27 @@ def run_downloads(tasks, workers):
     """Run ensure_file for every task on a thread pool, logging each result as it finishes.
 
     `tasks` is a list of keyword-argument dicts for ensure_file (key, url, final_path,
-    sleep, validate[, invalid_msg]). Returns the list of (key, status, nbytes, seconds).
+    sleep, validate[, invalid_msg, retry_invalid]). Returns the list of (key, status, nbytes,
+    seconds). On a FatalDownloadError, pending tasks are cancelled, running downloads stop
+    at their next chunk, and the error is re-raised.
     """
     results = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(ensure_file, **t) for t in tasks]
         for done, fut in enumerate(as_completed(futures), start=1):
-            key, status, nbytes, seconds = fut.result()
+            try:
+                key, status, nbytes, seconds = fut.result()
+            except FatalDownloadError as exc:
+                _abort.set()
+                for f in futures:
+                    f.cancel()
+                log(f"ABORTING the run (no retries): {exc}")
+                raise
             results.append((key, status, nbytes, seconds))
             if status == "missing":
                 msg = "not available on server"
             elif status == "failed":
-                msg = f"FAILED after {MAX_RETRIES + 1} attempts"
+                msg = "FAILED (see the messages above)"
             elif status == "downloaded":
                 msg = f"downloaded {nbytes / 1e6:.1f} MB in {seconds:.0f} s"
             else:

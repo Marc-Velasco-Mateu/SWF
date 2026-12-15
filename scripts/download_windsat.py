@@ -19,8 +19,8 @@ Exit code is 1 only if some download failed; dates missing on the server do not 
 
 Example:
     python -u scripts/download_windsat.py --start 2017-01-01 --end 2017-12-31 \\
-        --dest /media/disk/databases/Windsat/Daily_TBToA \\
-        --base-url https://data.remss.com/TB/intercalibration/windsat_TB_maps_daily_025deg/
+        --dest /media/disk/databases/Windsat/Daily_TBToA_unfiltered \\
+        --base-url https://data.remss.com/TB/intercalibration/windsat_TB_maps_daily_025deg_unfiltered/
 """
 
 import argparse

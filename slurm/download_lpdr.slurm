@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=lpdr_download
-#SBATCH --array=0-2%3
+#SBATCH --array=0-1%2
 #SBATCH --partition=normal
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
@@ -8,9 +8,9 @@
 #SBATCH --time=2-00:00:00
 #SBATCH --output=logs/%x_%A_%a.out
 #
-# Download LPDR v3.1 GeoTIFFs (2017-2019) with a "tarball + sync" strategy:
+# Download LPDR v3.1 GeoTIFFs (2017-2018) with a "tarball + sync" strategy:
 #   1. Tarball : download <year>.tar.gz, test it, extract it and move the .tif files
-#                flat into $DEST/<year>/ (original mtimes are kept).
+#                flat into $DEST = LPDR_v3_<year>/ (original mtimes are kept).
 #   2. Sync    : wget -N against the live <year>/ folder, which may be newer than the
 #                2021 tarballs; only files that differ from the tarball are fetched.
 #   3. Checks  : count data/QA files, report missing DOY/overpass combinations, du -sh.
@@ -24,15 +24,15 @@
 set -euo pipefail
 umask 002
 
-YEARS=(2017 2018 2019)
+YEARS=(2017 2018)
 YEAR="${YEARS[${SLURM_ARRAY_TASK_ID:?SLURM_ARRAY_TASK_ID is not set; submit with sbatch}]}"
 
 BASE_URL="http://files.ntsg.umt.edu/data/LPDR_v3/GeoTif"
-DEST="/media/disk/databases/LPDR_v3"
+DEST="/media/disk/databases/LPDR_v3_${YEAR}"
 TMP="$DEST/_tmp"
 TARBALL="$TMP/${YEAR}.tar.gz"
 EXTRACT="$TMP/${YEAR}_extract"
-OUT="$DEST/${YEAR}"
+OUT="$DEST"           # one flat folder per year
 SYNC_LOG="$TMP/sync_${YEAR}.log"
 LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 MIN_TIFS=700          # skip the tarball step if the year folder already has this many .tif
@@ -149,11 +149,11 @@ if (( OK == 1 )); then
     rm -f "$TARBALL" "$SYNC_LOG"
     rm -rf "$EXTRACT"
     log "Removed tarball, extract folder and temporary sync log"
-    # rmdir only succeeds if _tmp is empty, i.e. no other array task is still using it
+    # rmdir only succeeds if _tmp is empty
     if rmdir "$TMP" 2>/dev/null; then
         log "Removed $TMP"
     else
-        log "$TMP still in use by another task (left in place)"
+        log "$TMP not empty (left in place)"
     fi
     step_end "cleanup"
     log "Done: all steps succeeded"
