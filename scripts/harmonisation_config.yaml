@@ -1,0 +1,135 @@
+# Configuration of the daily harmonisation (scripts/harmonisation.py, scripts/run_harmonisation.py).
+#
+# Every path of the pipeline is here; the Python code has none. Templates use Python format
+# syntax with `date` (a datetime.date) and, for LPDR, `year` and `overpass` (A or D).
+#
+# Placeholders still to fill in:
+#   TODO(L2PAD): reprojection.backend "l2pad" needs the CIMR L2PAD reprojection utility (not in the
+#                repository yet); until then the "rasterio" backend (GDAL warp, as the thesis) is used.
+
+# ---------------------------------------------------------------------------
+# Period: one Slurm array task per day; task index 0 = start.
+# Number of days = (end - start) + 1 = 730 for 2017-2018 -> --array=0-729
+# (print it with: python scripts/run_harmonisation.py --count)
+# ---------------------------------------------------------------------------
+period:
+  start: 2017-01-01
+  end: 2018-12-31
+
+# ---------------------------------------------------------------------------
+# Inputs (read only)
+# ---------------------------------------------------------------------------
+inputs:
+  lpdr:
+    dir: "/media/disk/databases/LPDR_v3_{year}"
+    data: "AMSRU_Mland_{date:%Y%j}{overpass}.tif"
+    qa: "AMSRU_Mland_{date:%Y%j}{overpass}_QA.tif"
+    # The GeoTIFFs carry no CRS: EASE-Grid v1 global (EPSG:3410, NSIDC sphere R = 6371228 m),
+    # written as a PROJ string so that it does not depend on the deprecated EPSG code.
+    crs: "+proj=cea +lon_0=0 +lat_ts=30 +x_0=0 +y_0=0 +R=6371228 +units=m +no_defs"
+    fill: -999.0
+    qa_fill: 255
+    # band number (1-based) -> output variable name (notebook 02, section 1.2)
+    bands:
+      1: fw        # fractional open water (snow/ice corrected)
+      2: fwns      # fractional open water, no snow correction
+      3: Tair      # daily minimum air temperature in D files, maximum in A files (K)
+      4: PWV       # precipitable water vapour (mm)
+      5: VOD       # vegetation optical depth (Neper)
+      6: vsm       # volumetric soil moisture (cm3/cm3)
+      7: VPD       # vapour pressure deficit (Pa)
+    vod_raw_max: 3.0   # VOD_norm = VOD / vod_raw_max, used for the LUT bins (thesis)
+    # Independent reference used only to validate the reprojection (notebook 03, section 3): LPDR
+    # already on the 0.25 deg grid (north-up from -180 deg, 7 bands, no QA), 2017 only. It is the
+    # LPDR input the SurfaceWaterFraction ATBD code read (its remote path /data/databases/LPDR_v3_2017_025deg/);
+    # the tool that produced it is not in that repository. Not used by the production pipeline.
+    reference_025deg: "/media/disk/databases/LPDR_v3_2017_025deg/AMSRU_Mland_{date:%Y%j}{overpass}.tif"
+
+  windsat:
+    dir: "/media/disk/databases/Windsat/Daily_TBToA_unfiltered"
+    file: "RSS_WINDSAT_DAILY_TBTOA_MAPS_{date:%Y_%m_%d}.nc"
+
+  landcover:
+    glwd_main: "/media/disk/databases/GLWD_025deg/GLWD_main_class_025deg.tif"
+    glwd_pct: "/media/disk/databases/GLWD_025deg/GLWD_all_classes_area_pct_025deg.tif"
+    igbp: "/media/disk/databases/Windsat/igbp_landcover2windsat.h5"
+    igbp_variable: "Majority_Land_Cover_Type_1"
+    # How each file is stored relative to the WindSat grid (rows south -> north, lon from 0 deg):
+    #   flip_ns: rows are north -> south;  roll_180: columns start at -180 deg.
+    # Checked in notebooks/01_Data_download.ipynb section 6.3 and notebook 02 section 6.
+    orientation:
+      glwd_main: {flip_ns: true, roll_180: true}
+      glwd_pct: {flip_ns: true, roll_180: true}
+      igbp: {flip_ns: false, roll_180: true}
+
+# A day is skipped (logged, exit code 0) if any of these inputs is missing.
+# A missing LPDR file only leaves that pass's LPDR variables as NaN.
+required: [windsat]
+
+# ---------------------------------------------------------------------------
+# Overpass matching: each pass pairs one LPDR overpass with one WindSat node (swath_sector).
+# LPDR D ~01:30 / A ~13:30 local time; WindSat descending ~06:00 / ascending ~18:00.
+# ---------------------------------------------------------------------------
+passes:
+  - {name: descending, windsat_sector: 1, lpdr_overpass: D}
+  - {name: ascending, windsat_sector: 0, lpdr_overpass: A}
+
+windsat:
+  look: 0                 # look_direction index: 0 = fore, 1 = aft
+  bands:                  # frequency_band index -> name used in variable names
+    0: "06"               # 6.8 GHz
+    1: "10"               # 10.7 GHz
+    2: "19"               # 18.7 GHz
+    3: "23"               # 23.8 GHz
+    4: "37"               # 37.0 GHz
+  pols:                   # index in polarization (tbtoa) and polarization_dual (tran, tbup, tbdw)
+    0: V
+    1: H
+  time_band: 2            # band whose observation time gives ws_time / ws_local_solar_time
+
+# ---------------------------------------------------------------------------
+# Quality control: stored as 0/1 mask variables (1 = good); data are NOT nulled unless mask_data.
+# ---------------------------------------------------------------------------
+qc:
+  # TODO: verify against the LPDR v3 user guide. Notebook 02 (section 1.2) shows values 1, 2, 4
+  # (all bands at fill) and 16 (VOD/vsm/VPD at fill); 32, 64, 128 keep valid data (warnings).
+  lpdr_qa_bad_bits: [0, 1, 2, 3, 4]
+  # WindSat quality_flag bits (flag_meaning attribute): 0 not a valid observation, 4 RFI.
+  # Add 9 (WindSat rain) or 10 (rain in cell or neighbour) to also flag rain.
+  windsat_qf_bad_bits: [0, 4]
+  mask_data: false
+
+# ---------------------------------------------------------------------------
+# Reprojection of LPDR (EASE-Grid v1, 25 km) onto the WindSat 0.25 deg grid
+# ---------------------------------------------------------------------------
+reprojection:
+  backend: rasterio       # "rasterio" (GDAL warp, as the thesis) or "l2pad"  TODO(L2PAD)
+resampling:
+  default: nearest        # thesis method: GDAL nearest neighbour
+  overrides: {}           # per-variable method, e.g. {vsm: bilinear}; quality_flag is always nearest
+
+# ---------------------------------------------------------------------------
+# Physics features ported from the thesis (De Lannoy et al., 2016)
+# ---------------------------------------------------------------------------
+physics:
+  # Reference land emissivity LUTs (rows: SM bins, columns: VOD_norm bins; empty cell = no data -> NaN),
+  # from the thesis / SurfaceWaterFraction ATBD (WindSat 2017, pure land pixels with LPDR fwns < 0.02).
+  # Relative paths are resolved against the repository root.
+  lut_h: "src/swf/data/lut_de_lannoy_K_h.csv"
+  lut_v: "src/swf/data/lut_de_lannoy_K_v.csv"
+  ref_water_emiss_h: 0.288760   # open-water emissivity, 18.7 GHz H (thesis value, confirmed)
+  sm_bins: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
+  vod_bins: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0]
+  swf_band: "19"          # band used for fwns_calculated (18.7 GHz H-pol in the thesis)
+
+# ---------------------------------------------------------------------------
+# Output: the shared databases folder, one NetCDF-4 per day in a per-year subfolder
+# ---------------------------------------------------------------------------
+output:
+  dir: "/media/disk/databases/SWF_harmonised/daily"
+  subdir: "{date:%Y}"
+  filename: "swf_harmonised_{date:%Y%m%d}_025deg.nc"
+  complevel: 4
+  readme: "/media/disk/databases/SWF_harmonised/README.md"
+  # Notebook and test runs (--out-dir) write here instead, never into the shared folder
+  test_dir: "/data/users/mvelasco/watermint/harmonised/_test"

@@ -12,6 +12,7 @@ configs/paths.yaml
 *.key
 *.pem
 data/
+!src/swf/data/
 datasets/
 results/
 outputs/
