@@ -30,6 +30,8 @@
 #
 # Test runs: set OUT_DIR to write outside the shared folder, e.g.
 #     sbatch --array=0-2 --export=ALL,OUT_DIR=/data/users/mvelasco/watermint/harmonised/_test slurm/harmonisation_array.slurm
+# Redo days that already have an output (e.g. after adding variables): set OVERWRITE=1, e.g.
+#     sbatch --export=ALL,OVERWRITE=1 slurm/harmonisation_array.slurm
 #
 # Usage (from the repository root; logs/ already exists):
 #     cd ~/projects/SWF && sbatch slurm/harmonisation_array.slurm
@@ -39,6 +41,7 @@ umask 002
 
 CONFIG="scripts/harmonisation_config.yaml"
 OUT_DIR="${OUT_DIR:-}"            # empty: output.dir of the config (shared databases folder)
+OVERWRITE="${OVERWRITE:-0}"       # 1: rewrite days whose output already exists (--overwrite)
 
 HOST="$(hostname)"
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$HOST] [task ${SLURM_ARRAY_TASK_ID:-?}] $*"; }
@@ -48,6 +51,7 @@ cd "${SLURM_SUBMIT_DIR:-$PWD}"
 log "Job ${SLURM_ARRAY_JOB_ID:-?}_${SLURM_ARRAY_TASK_ID:?SLURM_ARRAY_TASK_ID is not set; submit with sbatch} on host $HOST, ${SLURM_CPUS_PER_TASK:-?} CPUs"
 log "CONFIG=$CONFIG"
 log "OUT_DIR=${OUT_DIR:-<config output.dir>}"
+log "OVERWRITE=$OVERWRITE"
 
 # The conda activation scripts reference unset variables, so relax 'set -u' around them
 set +u
@@ -60,6 +64,7 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
 EXTRA=()
 if [[ -n "$OUT_DIR" ]]; then EXTRA=(--out-dir "$OUT_DIR"); fi
+if [[ "$OVERWRITE" == "1" ]]; then EXTRA+=(--overwrite); fi
 
 T0=$(date +%s)
 set +e

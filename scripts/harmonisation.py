@@ -12,13 +12,15 @@ Pipeline for one day (harmonise_day):
   1. Input paths from the config; a day without a required input is skipped (not an error).
   2. LPDR data + QA GeoTIFFs (EASE-Grid v1, 25 km) reprojected in memory to the target grid,
      nearest neighbour by default (thesis: gdal.Warp, resampleAlg="near"); fill -> NaN.
-  3. WindSat: one node (swath_sector) and look per pass, the configured bands, V/H.
+  3. WindSat: one node (swath_sector) and look per pass, the configured bands, V/H, and the
+     ERA5 fields collocated by RSS (windsat.era5_vars: skin temperature, TCWV, 2 m air temperature).
   4. Overpass matching: each pass pairs one LPDR overpass with one WindSat node.
   5. Physics features from the thesis: atmospheric corrections, emissivity, LUT reference land
      emissivity and SWF (De Lannoy et al., 2016; LUT part skipped if no LUT path is set).
   6. QC masks (LPDR QA bits, WindSat quality_flag bits), stored as 0/1 variables.
   7. Frequency/polarisation unravelled into flat variables (tbtoa19H, ...), passes stacked on a
-     "pass" dimension, static land cover added, written as compressed NetCDF-4.
+     "pass" dimension, static land cover added (GLWD v2, IGBP, ESA CCI with an automatic
+     orientation check), written as compressed NetCDF-4.
 
 Placeholder:
   TODO(L2PAD): reprojection backend "l2pad" (CIMR L2PAD utility, not in the repository yet).
@@ -30,6 +32,8 @@ and no global state in this module.
 import hashlib
 import os
 import resource
+import sys
+import warnings
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -45,6 +49,13 @@ from rasterio.warp import Resampling, reproject
 from scipy.ndimage import binary_dilation
 
 from windsat_grid import LAT, LON, NLAT, NLON, RES
+
+# The project package (src/swf) is not installed in the environment: make it importable
+_SRC = Path(__file__).resolve().parent.parent / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+from swf.landcover import (ESA_GROUP_FILL, ESA_GROUPS, ESA_WATER, esa_class_flag_attrs,  # noqa: E402
+                           esa_group, esa_group_flag_attrs, load_esa_legend)
 
 # Warp target: the WindSat grid written north-up from -180 deg (a standard GeoTIFF-style grid);
 # to_windsat_layout() turns it into the WindSat layout (south -> north, lon from 0 deg).
@@ -88,7 +99,29 @@ VAR_ATTRS = {
     "land_mask": {"long_name": "1 where IGBP class is land (1-16)", "units": "1"},
     "coastal_mask": {"long_name": "1 for land cells with an IGBP water cell among their 8 neighbours",
                      "units": "1"},
+    # ESA CCI land cover: source, year, version and flag attributes are added in load_landcover
+    "esa_cci_class": {"long_name": "ESA CCI land cover class (UN-LCCS legend code)", "units": "1"},
+    "esa_cci_group": {"long_name": "ESA CCI land cover group (codes grouped as in swf.landcover.ESA_GROUPS)",
+                      "units": "1"},
+    "esa_cci_land_mask": {"long_name": "1 where the ESA CCI land mask is land", "units": "1",
+                          "flag_values": np.array([0, 1], np.uint8), "flag_meanings": "not_land land",
+                          "comment": "From the ESA CCI land mask file, which is exactly class != 210. Class 210 "
+                                     "(water) covers both ocean and inland water, so lakes and large rivers are "
+                                     "0 (not land) as well as the ocean."},
 }
+# ERA5 fields of the WindSat file: long_name and units are copied from the source variable in
+# select_windsat; these attributes are added to them.
+ERA5_SOURCE = "ERA5 collocated by RSS in the WindSat daily TB_TOA maps"
+ERA5_FILL = -9999.0
+ERA5_INDEPENDENT = ("Independent of LPDR: can replace LPDR {lpdr} as ancillary input in the circularity "
+                    "experiment. {note}")
+VAR_ATTRS.update({
+    "tcwv_ERA5": {"comment": ERA5_INDEPENDENT.format(
+        lpdr="PWV", note="kg m-2 is equivalent to mm of precipitable water.")},
+    "t2m_ERA5": {"comment": ERA5_INDEPENDENT.format(
+        lpdr="Tair", note="Value at the WindSat observation, whereas LPDR Tair is the daily minimum (D pass) "
+                          "or maximum (A pass), so a bias between them is expected.")},
+})
 # Variables with (pol, band) dimensions, unravelled into <name><band><pol>
 FREQPOL_VARS = ["tbtoa", "tran", "tbup", "tbdw", "tbboa_1st_order", "tbboa_de_lannoy", "emiss_de_lannoy"]
 
@@ -298,6 +331,27 @@ def open_windsat(path):
     return ds
 
 
+def era5_variables(cfg):
+    """{source name: output name} of the ERA5 fields taken from the WindSat file (windsat.era5_vars).
+
+    surtep_ERA5 must be there under its own name: the physics features use it.
+    """
+    era5 = dict(cfg["windsat"].get("era5_vars") or {"surtep_ERA5": "surtep_ERA5"})
+    if era5.get("surtep_ERA5") != "surtep_ERA5":
+        raise ValueError("windsat.era5_vars must map surtep_ERA5 to surtep_ERA5 (used by the physics features)")
+    return era5
+
+
+def windsat_land_fraction(ds):
+    """WindSat fland_10 as a (lat, lon) array in the WindSat layout: the maximum over nodes and
+    looks, NaN where the cell was never observed that day. Reference for the land cover checks."""
+    a = ds["fland_10"]
+    a = a.transpose("latitude_grid", "longitude_grid", ...).values.reshape(NLAT, NLON, -1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)          # all-NaN cells
+        return np.nanmax(a, axis=-1)
+
+
 def select_windsat(ds, cfg, sector):
     """One node (swath_sector) and look of a WindSat file, loaded, as a Dataset (pol, band, lat, lon).
 
@@ -305,6 +359,8 @@ def select_windsat(ds, cfg, sector):
     `polarization_dual`. Both are selected with the config's pol indices and renamed to `pol`
     (the thesis subset `polarization` on every variable and renamed polarization_dual to
     polarization afterwards). Bands are selected on `frequency_band` and renamed to `band`.
+    The ERA5 fields of windsat.era5_vars (per swath_sector only) are renamed to their output
+    names, with long_name and units of the source variable; no QC is applied to them.
     """
     w = cfg["windsat"]
     bands, pols = [int(b) for b in w["bands"]], [int(p) for p in w["pols"]]
@@ -318,7 +374,11 @@ def select_windsat(ds, cfg, sector):
     v["ws_quality_flag"] = ds["quality_flag"].isel(node)
     for name in ("fland_06", "fland_10"):
         v[name] = ds[name].isel(node)
-    v["surtep_ERA5"] = ds["surtep_ERA5"].isel(swath_sector=int(sector))
+    for src, dst in era5_variables(cfg).items():
+        da = ds[src].isel(swath_sector=int(sector))
+        v[dst] = da.where(da > ERA5_FILL + 1)            # -9999 fill -> NaN (also if not declared as _FillValue)
+        v[dst].attrs = {"long_name": da.attrs.get("long_name", src), "units": da.attrs.get("units", ""),
+                        "source": ERA5_SOURCE, "source_variable": src}
     out = xr.Dataset(v)
     out = out.drop_vars([c for c in out.coords])        # no coordinate variables are kept from the file
     for name in out.variables:
@@ -459,22 +519,54 @@ def pair_pass(lpdr_ds, ws_ds, cfg):
     return ds, lut_status
 
 
-def load_landcover(cfg):
+def orient_array(a, flip_ns=False, roll_180=False):
+    """Stored 0.25 deg array -> WindSat layout: flip_ns if its rows are north -> south, roll_180
+    if its columns start at -180 deg."""
+    a = a[::-1] if flip_ns else a
+    return np.roll(a, NLON // 2, axis=1) if roll_180 else a
+
+
+def orientation_scores(stored_land, ref_land, valid):
+    """Agreement (fraction of `valid` cells) between a stored land mask, oriented with each of the
+    four (flip_ns, roll_180) combinations, and a reference land mask in the WindSat layout."""
+    return {(f, r): float((orient_array(stored_land, f, r)[valid] == ref_land[valid]).mean())
+            for f in (False, True) for r in (False, True)}
+
+
+def check_orientation(key, stored_land, ref_land, valid, orientation, ref_name):
+    """Raise ValueError if the configured orientation of `key` is not the best of the four
+    combinations against the reference land mask; otherwise return a one-line summary."""
+    scores = orientation_scores(stored_land, ref_land, valid)
+    conf = (bool(orientation.get("flip_ns")), bool(orientation.get("roll_180")))
+    best = max(scores, key=scores.get)
+    table = ", ".join(f"flip_ns={f} roll_180={r}: {100 * s:.1f} %" for (f, r), s in scores.items())
+    if scores[conf] < scores[best]:
+        raise ValueError(f"{key}: configured orientation flip_ns={conf[0]} roll_180={conf[1]} is not the best "
+                         f"against {ref_name} ({table}). Fix inputs.landcover.orientation.{key} in the config.")
+    second = max(s for k, s in scores.items() if k != conf)
+    return (f"checked against {ref_name}: {100 * scores[conf]:.1f} % agreement on {int(valid.sum())} cells "
+            f"(best of the 4 flip/roll combinations; next best {100 * second:.1f} %)")
+
+
+def load_landcover(cfg, fland=None):
     """Static land cover on the WindSat grid, as a Dataset (lat, lon).
 
     GLWD v2 replaces the thesis's GLWD v1 HDF5 files. The thesis added a coastal class (34) to
     the GLWD classes; here the coastal cells are a separate flag, coastal_mask: land cells (IGBP
     1-16) with an IGBP water cell (class 0) among their 8 neighbours (binary dilation, wrapping
     around in longitude).
+
+    ESA CCI land cover (year inputs.landcover.esa_cci_year): esa_cci_class (UN-LCCS code),
+    esa_cci_group (swf.landcover.ESA_GROUPS) and esa_cci_land_mask. The orientation of both ESA
+    rasters is checked against a reference land mask: WindSat `fland` >= 0.5 where observed (a
+    (lat, lon) land fraction from windsat_land_fraction) if given, else the IGBP land mask.
     """
     lc = cfg["inputs"]["landcover"]
 
     def orient(a, key):
-        o = lc["orientation"][key]
         if a.shape != (NLAT, NLON):
             raise ValueError(f"{key}: shape {a.shape}, expected {(NLAT, NLON)}")
-        a = a[::-1] if o.get("flip_ns") else a
-        return np.roll(a, NLON // 2, axis=1) if o.get("roll_180") else a
+        return orient_array(a, **lc["orientation"][key])
 
     with rasterio.open(lc["glwd_main"]) as r:
         glwd_main = orient(r.read(1), "glwd_main")
@@ -495,7 +587,63 @@ def load_landcover(cfg):
                      "land_mask": (("lat", "lon"), land.astype(np.uint8)),
                      "coastal_mask": (("lat", "lon"), (land & near_water).astype(np.uint8))},
                     coords=grid_coords())
-    return _set_attrs(ds)
+    ds = _set_attrs(ds)
+    return ds.merge(load_esa_cci(cfg, ref_land=land if fland is None else None, fland=fland))
+
+
+def load_esa_cci(cfg, ref_land=None, fland=None):
+    """ESA CCI land cover variables (lat, lon): esa_cci_class, esa_cci_group, esa_cci_land_mask.
+
+    The orientation of the class map (as class != 210) and of the land mask file is checked
+    against WindSat fland >= 0.5 (where finite) if `fland` is given, else against `ref_land`
+    (the IGBP land mask, all cells); a wrong configured orientation raises ValueError.
+    """
+    lc = cfg["inputs"]["landcover"]
+    legend = load_esa_legend(lc["esa_cci_legend"])
+    with rasterio.open(lc["esa_cci"]) as r:
+        esa_raw = r.read(1)
+    with rasterio.open(lc["esa_cci_landmask"]) as r:
+        esa_land_raw = r.read(1) == 1                              # NaN / 0 -> not land
+    for key, a in (("esa_cci", esa_raw), ("esa_cci_landmask", esa_land_raw)):
+        if a.shape != (NLAT, NLON):
+            raise ValueError(f"{key}: shape {a.shape}, expected {(NLAT, NLON)}")
+    if esa_raw.dtype != np.uint8:
+        raise ValueError(f"esa_cci: dtype {esa_raw.dtype}, expected uint8 UN-LCCS codes")
+
+    if fland is not None:
+        ref, valid, ref_name = np.asarray(fland) >= 0.5, np.isfinite(fland), "WindSat fland_10 >= 0.5"
+    elif ref_land is not None:
+        ref, valid, ref_name = np.asarray(ref_land, bool), np.ones((NLAT, NLON), bool), "the IGBP land mask"
+    else:
+        raise ValueError("load_esa_cci needs fland or ref_land for the orientation check")
+    checks = {key: check_orientation(key, stored, ref, valid, lc["orientation"][key], ref_name)
+              for key, stored in (("esa_cci", esa_raw != ESA_WATER), ("esa_cci_landmask", esa_land_raw))}
+
+    esa = orient_array(esa_raw, **lc["orientation"]["esa_cci"])
+    esa_land = orient_array(esa_land_raw, **lc["orientation"]["esa_cci_landmask"])
+    unknown = sorted(set(np.unique(esa).tolist()) - set(legend))
+    if unknown:
+        raise ValueError(f"esa_cci: codes {unknown} are not in the legend {lc['esa_cci_legend']}")
+
+    year, version = int(lc["esa_cci_year"]), str(lc["esa_cci_version"])
+    common = {"source": f"ESA CCI / C3S global land cover {year} ({version}), on the 0.25 deg WindSat grid",
+              "year": year, "version": version,
+              "comment_period": f"Map year {year}, which differs from the data period "
+                                f"{cfg['period']['start']}..{cfg['period']['end']}"}
+    groups = "; ".join(f"{i} {name}: {', '.join(str(c) for c in codes)}"
+                       for i, (name, (codes, _)) in enumerate(ESA_GROUPS.items()))
+    ds = xr.Dataset({"esa_cci_class": (("lat", "lon"), esa.astype(np.uint8)),
+                     "esa_cci_group": (("lat", "lon"), esa_group(esa)),
+                     "esa_cci_land_mask": (("lat", "lon"), esa_land.astype(np.uint8))},
+                    coords=grid_coords())
+    ds = _set_attrs(ds)
+    ds["esa_cci_class"].attrs.update(esa_class_flag_attrs(legend), **common, source_file=str(lc["esa_cci"]),
+                                     legend_file=str(lc["esa_cci_legend"]), orientation_check=checks["esa_cci"])
+    ds["esa_cci_group"].attrs.update(esa_group_flag_attrs(), **common,
+                                     comment=f"group: ESA codes. {groups}. {ESA_GROUP_FILL} = code without group")
+    ds["esa_cci_land_mask"].attrs.update(**common, source_file=str(lc["esa_cci_landmask"]),
+                                         orientation_check=checks["esa_cci_landmask"])
+    return ds
 
 
 def harmonise_day(day, cfg, n_threads=1, landcover=None, provenance=None):
@@ -504,7 +652,8 @@ def harmonise_day(day, cfg, n_threads=1, landcover=None, provenance=None):
     The Dataset has dims (time=1, pass, lat, lon) for the daily variables and (lat, lon) for
     land cover. It is None if a required input is missing (report["skipped"] = True); a missing
     LPDR file of one pass only leaves that pass's LPDR variables as NaN (report["missing"]).
-    `landcover` (from load_landcover) can be passed to avoid re-reading it; `provenance` is a
+    `landcover` (from load_landcover) can be passed to avoid re-reading it (otherwise it is read
+    and its ESA orientation checked against the day's WindSat fland_10); `provenance` is a
     dict of extra global attributes (e.g. git commit, config hash).
     """
     paths = input_paths(cfg, day)
@@ -517,10 +666,12 @@ def harmonise_day(day, cfg, n_threads=1, landcover=None, provenance=None):
         return None, report
 
     t0 = datetime.now()
-    lc = landcover if landcover is not None else load_landcover(cfg)
     passes, lut_status = [], None
     ws = open_windsat(paths["windsat"])
     try:
+        # Land cover; the ESA orientation is checked against this day's WindSat land fraction
+        lc = landcover if landcover is not None else load_landcover(cfg, fland=windsat_land_fraction(ws))
+        report["timings_s"]["landcover"] = (datetime.now() - t0).total_seconds()
         for p in cfg["passes"]:
             o = p["lpdr_overpass"]
             t = datetime.now()
@@ -554,12 +705,20 @@ def harmonise_day(day, cfg, n_threads=1, landcover=None, provenance=None):
 def global_attributes(cfg, day, report, provenance=None):
     """Global attributes: description, grid, methods and provenance of one daily file."""
     res = cfg.get("resampling", {})
+    lc_cfg = cfg["inputs"]["landcover"]
     attrs = {
         "title": f"SWF harmonised WindSat + LPDR + land cover on the 0.25 deg WindSat grid, {day}",
         "date": str(day),
         "grid": "WindSat 0.25 deg, 1440 x 720, lon 0.125..359.875 E, lat -89.875..89.875 N (south -> north)",
-        "sources": "RSS WindSat daily TB maps V01.0 (unfiltered); LPDR v3.1 (Du & Kimball, NTSG); "
-                   "GLWD v2 (Lehner et al., 2025); MODIS IGBP land cover",
+        "sources": "RSS WindSat daily TB maps V01.0 (unfiltered), with collocated ERA5 fields; "
+                   "LPDR v3.1 (Du & Kimball, NTSG); GLWD v2 (Lehner et al., 2025); MODIS IGBP land cover; "
+                   f"ESA CCI / C3S land cover {lc_cfg['esa_cci_year']} ({lc_cfg['esa_cci_version']})",
+        "esa_cci_landcover": f"ESA CCI / C3S land cover map of {lc_cfg['esa_cci_year']} "
+                             f"({lc_cfg['esa_cci_version']}): the map year differs from the data period "
+                             f"{cfg['period']['start']}..{cfg['period']['end']}",
+        "era5_ancillary": f"{', '.join(f'{d} (from {s})' for s, d in era5_variables(cfg).items())}: {ERA5_SOURCE}, "
+                          "per pass, no QC applied. Independent of LPDR, so tcwv_ERA5 and t2m_ERA5 can replace "
+                          "LPDR PWV and Tair in the circularity experiment",
         "passes": "; ".join(f"{p['name']}: LPDR {p['lpdr_overpass']} + WindSat swath_sector {p['windsat_sector']}, "
                             f"look {cfg['windsat']['look']}" for p in cfg["passes"]),
         "reprojection_backend": cfg.get("reprojection", {}).get("backend", "rasterio"),
@@ -629,10 +788,10 @@ def is_valid_output(path):
 
 def readme_text(cfg, provenance=None, n_days=None):
     """Markdown README of the published dataset (written next to the daily folder)."""
-    o, ph = cfg["output"], cfg["physics"]
-    lut = "computed" if ph.get("lut_h") and ph.get("lut_v") else "NOT computed (LUT paths not set)"
+    o, ph, lc = cfg["output"], cfg["physics"], cfg["inputs"]["landcover"]
+    lut ="computed" if ph.get("lut_h") and ph.get("lut_v") else "NOT computed (LUT paths not set)"
     prov = "\n".join(f"- {k}: {v}" for k, v in (provenance or {}).items())
-    return f"""# SWF harmonised dataset (WindSat + LPDR + land cover, 0.25 deg, daily)
+    return f"""# SWF harmonised dataset (WindSat + ERA5 + LPDR + land cover, 0.25 deg, daily)
 
 Produced by the SWF project (`scripts/run_harmonisation.py`, logic in `scripts/harmonisation.py`,
 settings in `scripts/harmonisation_config.yaml`). One NetCDF-4 file per day:
@@ -651,9 +810,14 @@ RSS WindSat 0.25 deg grid: 1440 x 720, `lon` 0.125..359.875 E, `lat` -89.875..89
 {chr(10).join(f"  - {p['name']}: LPDR `{p['lpdr_overpass']}` + WindSat swath_sector {p['windsat_sector']}" for p in cfg['passes'])}
 
 ## Variables
-- WindSat (look {cfg['windsat']['look']}): `tbtoa<band><pol>`, `tran`, `tbup`, `tbdw`, `eia<band>`, `surtep_ERA5`,
+- WindSat (look {cfg['windsat']['look']}): `tbtoa<band><pol>`, `tran`, `tbup`, `tbdw`, `eia<band>`,
   `fland_06`, `fland_10`, `ws_quality_flag`, `ws_time` (s since 2000-01-01), `ws_local_solar_time`;
   bands {', '.join(str(b) for b in cfg['windsat']['bands'].values())}, pols {', '.join(cfg['windsat']['pols'].values())}.
+- ERA5 fields collocated by RSS in the WindSat files, per pass, no QC applied:
+  {', '.join(f'`{d}` (`{s}`)' for s, d in era5_variables(cfg).items())}. `tcwv_ERA5` is the total column water
+  vapour (kg m-2 = mm), `t2m_ERA5` the 2 m air temperature (K). They are independent of LPDR, so they can
+  replace LPDR `PWV` and `Tair` in the circularity experiment (LPDR `Tair` is a daily minimum (D) or
+  maximum (A), not an instantaneous value).
 - LPDR v3.1 reprojected from EASE-Grid v1 25 km ({cfg.get('reprojection', {}).get('backend')} backend,
   {cfg.get('resampling', {}).get('default', 'nearest')} resampling): {', '.join(cfg['inputs']['lpdr']['bands'].values())},
   `VOD_norm`, `lpdr_quality_flag`.
@@ -661,7 +825,12 @@ RSS WindSat 0.25 deg grid: 1440 x 720, `lon` 0.125..359.875 E, `lat` -89.875..89
   LUT-based `ref_land_emis_H/V`, `fwns_calculated`: {lut}.
 - QC: `lpdr_qc_ok` (QA bad bits {cfg['qc']['lpdr_qa_bad_bits']}), `windsat_qc_ok` (quality_flag bad bits
   {cfg['qc']['windsat_qf_bad_bits']}); data are {'nulled where QC fails' if cfg['qc'].get('mask_data') else 'not masked'}.
-- Static land cover: `glwd_class`, `glwd_wetland_pct` (GLWD v2), `igbp_class`, `land_mask`, `coastal_mask`.
+- Static land cover: `glwd_class`, `glwd_wetland_pct` (GLWD v2), `igbp_class`, `land_mask`, `coastal_mask`
+  (IGBP); `esa_cci_class` (UN-LCCS code, names in `flag_meanings`), `esa_cci_group` (grouped classes;
+  flooded vegetation 160-180 and water 210 are groups of their own), `esa_cci_land_mask` (ESA CCI land
+  mask; class 210 covers both ocean and inland water).
+- The ESA CCI land cover map is of **{lc['esa_cci_year']}** ({lc['esa_cci_version']}), which differs from the data
+  period ({cfg['period']['start']} .. {cfg['period']['end']}).
 
 ## Status / known placeholders
 - TODO(L2PAD): LPDR is reprojected with GDAL warp (rasterio) until the CIMR L2PAD utility is added.

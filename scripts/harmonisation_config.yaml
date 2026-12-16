@@ -54,13 +54,26 @@ inputs:
     glwd_pct: "/media/disk/databases/GLWD_025deg/GLWD_all_classes_area_pct_025deg.tif"
     igbp: "/media/disk/databases/Windsat/igbp_landcover2windsat.h5"
     igbp_variable: "Majority_Land_Cover_Type_1"
+    # ESA CCI / C3S land cover on the 0.25 deg grid (UN-LCCS codes, uint8) and its land mask
+    # (float32, 1 = land, exactly code != 210). The map is of year esa_cci_year, not of the data
+    # period: to use the 2017/2018 maps later, change these paths, the year and the version only.
+    esa_cci: "/media/disk/databases/Windsat/ESA_CCI_LC_2022_Windsat_grid.tif"
+    esa_cci_landmask: "/media/disk/databases/Windsat/ESA_CCI_LCC_2022_GLOBAL_ED_025_landmask.tif"
+    esa_cci_legend: "/media/disk/databases/Windsat/ESACCI_LC_legend.json"
+    esa_cci_year: 2022
+    esa_cci_version: "C3S v2.1.1"
     # How each file is stored relative to the WindSat grid (rows south -> north, lon from 0 deg):
     #   flip_ns: rows are north -> south;  roll_180: columns start at -180 deg.
     # Checked in notebooks/01_Data_download.ipynb section 6.3 and notebook 02 section 6.
+    # The ESA entries are also checked at every run: load_landcover compares the ESA land mask
+    # with a reference land mask (WindSat fland_10 >= 0.5, or the IGBP land mask) for the four
+    # flip/roll combinations and stops with an error if the configured one is not the best.
     orientation:
       glwd_main: {flip_ns: true, roll_180: true}
       glwd_pct: {flip_ns: true, roll_180: true}
       igbp: {flip_ns: false, roll_180: true}
+      esa_cci: {flip_ns: true, roll_180: true}
+      esa_cci_landmask: {flip_ns: true, roll_180: true}
 
 # A day is skipped (logged, exit code 0) if any of these inputs is missing.
 # A missing LPDR file only leaves that pass's LPDR variables as NaN.
@@ -86,6 +99,13 @@ windsat:
     0: V
     1: H
   time_band: 2            # band whose observation time gives ws_time / ws_local_solar_time
+  # ERA5 fields collocated by RSS in the WindSat file (one per swath_sector): source name -> output
+  # name. Independent of LPDR (they can replace LPDR PWV / Tair in the circularity experiment).
+  # surtep_ERA5 must keep its name: the physics features use it.
+  era5_vars:
+    surtep_ERA5: surtep_ERA5   # ERA5 skin temperature (K)
+    colvap_ERA5: tcwv_ERA5     # ERA5 total column water vapour (kg m-2 = mm)
+    airtep_ERA5: t2m_ERA5      # ERA5 2 m air temperature (K)
 
 # ---------------------------------------------------------------------------
 # Quality control: stored as 0/1 mask variables (1 = good); data are NOT nulled unless mask_data.

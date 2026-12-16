@@ -4,7 +4,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=2G
-#SBATCH --time=00:15:00
+#SBATCH --time=00:30:00
 #SBATCH --output=logs/%x_%j.out
 #
 # Runs after the harmonisation array (submit with --dependency=afterany:<array job id>) and
