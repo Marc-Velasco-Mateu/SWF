@@ -11,6 +11,7 @@ marks a code without a group (only 0, "no_data").
 """
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -58,19 +59,34 @@ def load_esa_legend(path):
 
 
 def _meaning(name):
-    """A CF flag_meanings word: no spaces or slashes."""
-    return name.strip().replace(" ", "_").replace("/", "_")
+    """A CF flag_meanings word: only [A-Za-z0-9_], every run of other characters replaced by a
+    single "_", no leading or trailing "_"."""
+    return re.sub(r"[^A-Za-z0-9_]+", "_", str(name)).strip("_")
+
+
+def _unique_meanings(names):
+    """CF words of `names`, made unique by appending _2, _3, ... to repeated words."""
+    out, seen = [], set()
+    for name in names:
+        word = _meaning(name) or "unnamed"
+        cand, n = word, 1
+        while cand in seen:
+            n += 1
+            cand = f"{word}_{n}"
+        seen.add(cand)
+        out.append(cand)
+    return out
 
 
 def esa_class_flag_attrs(legend):
     """CF flag_values / flag_meanings of the ESA class codes, from the legend dict."""
     codes = sorted(legend)
     return {"flag_values": np.array(codes, np.uint8),
-            "flag_meanings": " ".join(_meaning(legend[c]) for c in codes)}
+            "flag_meanings": " ".join(_unique_meanings(legend[c] for c in codes))}
 
 
 def esa_group_flag_attrs():
     """CF flag_values / flag_meanings of the ESA groups (ESA_GROUP_FILL = no group)."""
     names = list(ESA_GROUPS)
     return {"flag_values": np.array(list(range(len(names))) + [ESA_GROUP_FILL], np.uint8),
-            "flag_meanings": " ".join([_meaning(n) for n in names] + ["no_group"])}
+            "flag_meanings": " ".join(_unique_meanings(names + ["no_group"]))}

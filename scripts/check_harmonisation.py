@@ -17,7 +17,8 @@ Content checks (skipped with --no-content), on every existing output:
     - every variable of EXPECTED_VARS is present with its dtype;
     - allowed codes of the ESA CCI land cover (legend codes, group indices, 0/1 mask);
     - physical ranges of the ERA5 fields (at most --range-tolerance % of valid cells outside),
-      and at least one valid value in each pass.
+      and at least one valid value in each pass where tbtoa19H has valid values (a pass without
+      any WindSat observation is a data gap, not a failed task).
 
 Exit code: 0 if nothing has to be relaunched, 1 otherwise.
 
@@ -50,13 +51,14 @@ EXPECTED_VARS = {
     "esa_cci_class": "uint8", "esa_cci_group": "uint8", "esa_cci_land_mask": "uint8",
     "tcwv_ERA5": "float32", "t2m_ERA5": "float32",
 }
+WINDSAT_REF = "tbtoa19H"     # WindSat variable that tells whether a pass was observed at all
 # codes: allowed values ("legend" = the codes of inputs.landcover.esa_cci_legend);
 # range: physical bounds of a per-pass float variable
 CONTENT_CHECKS = {
     "esa_cci_class": {"codes": "legend"},
     "esa_cci_group": {"codes": list(range(len(ESA_GROUPS))) + [ESA_GROUP_FILL]},
     "esa_cci_land_mask": {"codes": [0, 1]},
-    "tcwv_ERA5": {"range": (0.0, 80.0)},       # kg m-2
+    "tcwv_ERA5": {"range": (0.0, 100.0)},      # kg m-2; 80 was too tight (2017-10-20 reaches 88 in humid tropics)
     "t2m_ERA5": {"range": (180.0, 335.0)},     # K
 }
 
@@ -71,6 +73,15 @@ def content_problems(path, legend_codes, range_tolerance_pct=0.01):
                 problems.append(f"{v}: missing")
             elif nc[v].dtype != np.dtype(dtype):
                 problems.append(f"{v}: dtype {nc[v].dtype}, expected {dtype}")
+        # Passes in which WindSat observed something (tbtoa19H valid): an ERA5 field without any
+        # valid value in another pass is a WindSat gap, which relaunching will not fix
+        ws_seen = None
+        if WINDSAT_REF in nc.variables:
+            tb = nc[WINDSAT_REF]
+            if "pass" in tb.dimensions:
+                tb_a = tb[:]
+                k = tb.dimensions.index("pass")
+                ws_seen = np.isfinite(np.moveaxis(tb_a, k, 0).reshape(tb_a.shape[k], -1)).any(axis=1)
         for v, chk in CONTENT_CHECKS.items():
             if v not in nc.variables:
                 continue
@@ -86,9 +97,10 @@ def content_problems(path, legend_codes, range_tolerance_pct=0.01):
                     problems.append(f"{v}: no pass dimension ({dims})")
                     continue
                 per_pass = np.moveaxis(a, dims.index("pass"), 0).reshape(a.shape[dims.index("pass")], -1)
-                empty = [i for i, row in enumerate(per_pass) if not np.isfinite(row).any()]
+                empty = [i for i, row in enumerate(per_pass)
+                         if not np.isfinite(row).any() and ws_seen is not None and ws_seen[i]]
                 if empty:
-                    problems.append(f"{v}: no valid value in pass index {empty}")
+                    problems.append(f"{v}: no valid value in pass index {empty}, although {WINDSAT_REF} has some")
                 val = a[np.isfinite(a)]
                 lo, hi = chk["range"]
                 out_pct = 100 * ((val < lo) | (val > hi)).mean() if val.size else 0.0

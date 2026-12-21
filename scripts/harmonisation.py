@@ -789,7 +789,7 @@ def is_valid_output(path):
 def readme_text(cfg, provenance=None, n_days=None):
     """Markdown README of the published dataset (written next to the daily folder)."""
     o, ph, lc = cfg["output"], cfg["physics"], cfg["inputs"]["landcover"]
-    lut ="computed" if ph.get("lut_h") and ph.get("lut_v") else "NOT computed (LUT paths not set)"
+    lut = "computed" if ph.get("lut_h") and ph.get("lut_v") else "NOT computed (LUT paths not set)"
     prov = "\n".join(f"- {k}: {v}" for k, v in (provenance or {}).items())
     return f"""# SWF harmonised dataset (WindSat + ERA5 + LPDR + land cover, 0.25 deg, daily)
 

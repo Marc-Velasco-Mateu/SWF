@@ -4,8 +4,8 @@
 #SBATCH --partition=normal
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=12G
-#SBATCH --time=00:45:00
+#SBATCH --mem=4G
+#SBATCH --time=00:15:00
 #SBATCH --output=logs/%x_%A_%a.out
 #
 # Daily harmonisation (WindSat + LPDR + land cover on the 0.25 deg WindSat grid), one array task
@@ -20,12 +20,10 @@
 #     python scripts/run_harmonisation.py --count     # -> 730
 # Update --array=0-<N>%8 if the period in the config changes. %8 = max running tasks (normal partition).
 #
-# Resources (starting values, to tune): one WindSat file is ~250 MB on disk; the selected fields
-# of 2 passes x 5 bands x 2 pols (~80 float32 maps of 1440 x 720 per pass) plus xarray copies
-# give an expected peak of 3-6 GB, so --mem=12G leaves margin below the 16 GB of the notebook
-# test. The thesis loop needed ~6 s per day; with compression and NFS I/O a day should take a
-# few minutes, so --time=00:45:00 is generous. Tune both with the "peak RSS" and "Elapsed" lines
-# that the runner and the notebook print, and with:
+# Resources, measured on the 3-day test (job 76793, 2026-12-16): peak RSS ~1.8 GB and ~70 s per
+# day (harmonise ~55 s, write ~11 s), ~203 MB per output file. --mem=4G and --time=00:15:00 leave
+# about 2x margin on memory and plenty on time (NFS I/O may be slower under load). Re-tune with the
+# "peak RSS" and "Elapsed" lines that the runner prints, and with:
 #     sacct -j <jobid> --format=JobID,State,Elapsed,MaxRSS,ReqMem -P
 #
 # Test runs: set OUT_DIR to write outside the shared folder, e.g.

@@ -13,6 +13,10 @@ dependencies:
   - h5netcdf
   - matplotlib
   - scikit-learn
+  - xgboost
+  - lightgbm
+  - optuna
+  - shap
   - pyyaml
   - jupyterlab
   - ipykernel
