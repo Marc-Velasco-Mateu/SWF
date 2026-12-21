@@ -22,5 +22,10 @@ export MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export GDAL_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
 PORT=$(shuf -i 8800-8999 -n 1)        # random port to avoid clashing with other users
-echo "Node: $(hostname)   Port: ${PORT}"
-jupyter lab --no-browser --ip="$(hostname)" --port="${PORT}"
+TOKEN=$(python -c 'import secrets; print(secrets.token_hex(24))')
+NODE=$(hostname)
+echo "Node: ${NODE}   Port: ${PORT}"
+# Parsed by slurm/start_jupyter.sh: keep this line format
+echo "JUPYTER_URL=http://${NODE}:${PORT}/?token=${TOKEN}"
+jupyter lab --no-browser --ip="${NODE}" --port="${PORT}" \
+    --ServerApp.token="${TOKEN}" --ServerApp.port_retries=0
