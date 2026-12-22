@@ -6,7 +6,10 @@ Used by download_windsat.py, download_gwp.py and validation/download_mod44w.py. 
   - the local file exists but fails validation      -> deleted and downloaded again;
   - the server answers 404                          -> "missing on server" (no retry);
   - transient network error (timeout, connection error or truncated transfer, HTTP 5xx
-    or 429)                                         -> up to MAX_RETRIES retries with backoff;
+    or 429)                                         -> up to MAX_RETRIES retries with backoff
+                                                       (2, 4, 8 s; for HTTP 429 "too many
+                                                       requests", the server's Retry-After or
+                                                       RATE_LIMIT_WAIT * 2**k s: 30, 60, 120 s);
   - downloaded file fails validation                -> retried only if the task has
                                                        retry_invalid=True (the default);
   - HTTP 401/403, or `validate` raising FatalDownloadError (e.g. an HTML login page
@@ -32,6 +35,8 @@ import requests
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 TIMEOUT = 60  # seconds, for connect and for each read
 MAX_RETRIES = 3  # retries after the first attempt
+RATE_LIMIT_WAIT = 30  # s, first wait after an HTTP 429 (doubled at each retry)
+MAX_RETRY_AFTER = 600  # s, cap on a server's Retry-After
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
 
 _log_lock = threading.Lock()
@@ -49,7 +54,19 @@ class FatalDownloadError(Exception):
 
 
 class _TransientError(Exception):
-    """A network error worth retrying."""
+    """A network error worth retrying. `wait` (s), if given, replaces the default backoff."""
+
+    def __init__(self, msg, wait=None):
+        super().__init__(msg)
+        self.wait = wait
+
+
+def _retry_after(resp, attempt):
+    """Seconds to wait after an HTTP 429: the Retry-After header (seconds) or exponential backoff."""
+    try:
+        return min(float(resp.headers["Retry-After"]), MAX_RETRY_AFTER)
+    except (KeyError, ValueError):
+        return RATE_LIMIT_WAIT * 2 ** attempt
 
 
 def setup_umask():
@@ -98,12 +115,14 @@ def download_file(url, final_path, sleep, validate, invalid_msg="downloaded file
     """
     part_path = final_path + ".part"
     name = os.path.basename(final_path)
+    next_wait = None   # set by a 429 answer; else the default backoff
     for attempt in range(MAX_RETRIES + 1):
         if _abort.is_set():
             return "failed", 0
         if attempt > 0:
-            wait = 2 ** attempt  # 2, 4, 8 s
-            log(f"{name}: retry {attempt}/{MAX_RETRIES} in {wait} s")
+            wait = next_wait if next_wait is not None else 2 ** attempt  # 2, 4, 8 s
+            next_wait = None
+            log(f"{name}: retry {attempt}/{MAX_RETRIES} in {wait:.0f} s")
             time.sleep(wait)
         try:
             try:
@@ -113,7 +132,9 @@ def download_file(url, final_path, sleep, validate, invalid_msg="downloaded file
                     if resp.status_code in (401, 403):
                         raise FatalDownloadError(f"{name}: HTTP {resp.status_code} from {resp.url}: "
                                                  f"authentication or authorization problem")
-                    if resp.status_code >= 500 or resp.status_code == 429:
+                    if resp.status_code == 429:
+                        raise _TransientError("HTTP 429 (too many requests)", _retry_after(resp, attempt))
+                    if resp.status_code >= 500:
                         raise _TransientError(f"HTTP {resp.status_code}")
                     resp.raise_for_status()
                     expected = resp.headers.get("Content-Length")
@@ -139,6 +160,7 @@ def download_file(url, final_path, sleep, validate, invalid_msg="downloaded file
             remove_if_exists(part_path)
             raise
         except _TransientError as exc:
+            next_wait = exc.wait
             remove_if_exists(part_path)
             log(f"{name}: attempt {attempt + 1}/{MAX_RETRIES + 1} failed: {exc}")
         except Exception as exc:
