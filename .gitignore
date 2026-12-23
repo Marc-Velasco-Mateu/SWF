@@ -8,7 +8,6 @@ __pycache__/
 venv/
 .env
 .ipynb_checkpoints/
-configs/paths.yaml
 *.key
 *.pem
 data/
@@ -28,3 +27,4 @@ logs/
 *.tmp
 *.bak
 .DS_Store
+CLAUDE.local.md

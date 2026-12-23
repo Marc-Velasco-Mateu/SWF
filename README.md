@@ -8,7 +8,6 @@ related to soil water and surface soil moisture.
 - `src/swf/`: reusable Python source code.
 - `notebooks/`: exploratory analysis and experiments.
 - `scripts/`: executable Python scripts.
-- `configs/`: project configuration files.
 - `slurm/`: SLURM job submission scripts.
 - `tests/`: automated tests.
 - `docs/`: project documentation.
@@ -25,16 +24,14 @@ Activate the environment on USMILE:
 ## Data and results
 
 Large datasets and generated results should remain outside this repository.
-Their locations are configured in `configs/paths.yaml`.
-
-The actual paths file is local and is not tracked by Git.
-Use `configs/paths.example.yaml` as a template.
+The harmonisation reads its paths from `scripts/harmonisation_config.yaml`;
+the other scripts use command-line options and defaults in the code.
 
 ## Running scripts
 
 Run Python scripts from the repository root:
 
-    python scripts/check_environment.py
+    python scripts/run_harmonisation.py --count
 
 Computationally intensive tasks should be submitted through SLURM.
 Do not run heavy computations directly on the USMILE login node.

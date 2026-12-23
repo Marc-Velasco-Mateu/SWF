@@ -16,9 +16,15 @@ Tasks related to the ackquisition of new data.
 
 ## Harmonisation
 
+- [ ] Revise harmonisation. LPDR features now seem to lower model performance. Could the temporal synchronisation have been done wrongly? Revise which directions were used originally and why (temporal closeness)
+
 ## Analysis
 
 ## Training
+
+- [ ] Understand why there is a loss of precision when more features are added
+- [ ] Remove training data fractioning
+- [ ] Conduct a more thorough feature study
 
 # DONE
 
@@ -27,3 +33,5 @@ Tasks related to the ackquisition of new data.
 - [x] Remove SWF computed by observable pixels and not generally (strong bias)
 - [x] Color the sea so it clearly shows that it is water and not dry land
 - [x] Prepare the aggregation of DLR Global WaterPack files
+- [x] Expand preprocessing
+- [x] Expand model selection

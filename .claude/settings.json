@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "additionalDirectories": [
+      "/data/users/mvelasco"
+    ],
+    "blockWritesOutsideWorkingDirectories": true,
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read(//media/disk/**)",
+      "Read(//data/databases/**)",
+      "Read(//opt/ohpc/pub/**)",
+      "Read(~/environments/**)",
+      "Bash(squeue *)",
+      "Bash(sinfo *)",
+      "Bash(sacct *)",
+      "Bash(sstat *)",
+      "Bash(sprio *)",
+      "Bash(sshare *)",
+      "Bash(scontrol show *)",
+      "Bash(sacctmgr show *)",
+      "Bash(sacctmgr -P show *)",
+      "Bash(quota *)"
+    ],
+    "ask": [
+      "Bash(sbatch *)",
+      "Bash(*/sbatch *)",
+      "Bash(srun *)",
+      "Bash(*/srun *)",
+      "Bash(salloc *)",
+      "Bash(*/salloc *)",
+      "Bash(scancel *)",
+      "Bash(*/scancel *)",
+      "Bash(scontrol update *)",
+      "Bash(scontrol hold *)",
+      "Bash(scontrol uhold *)",
+      "Bash(scontrol release *)",
+      "Bash(scontrol requeue *)",
+      "Bash(scontrol requeuehold *)",
+      "Bash(scontrol suspend *)",
+      "Bash(scontrol resume *)",
+      "Bash(scontrol top *)",
+      "Bash(python *)",
+      "Bash(python3 *)",
+      "Bash(*/python *)",
+      "Bash(*/python3 *)",
+      "Bash(conda run *)",
+      "Bash(mamba run *)",
+      "Bash(jupyter *)",
+      "Bash(bash *)",
+      "Bash(sh *)",
+      "Bash(cp */media/disk/*)",
+      "Bash(cp */data/databases/*)",
+      "Bash(rsync */media/disk/*)",
+      "Bash(rsync */data/databases/*)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)"
+    ],
+    "deny": [
+      "Edit(//media/disk/**)",
+      "Edit(//data/databases/**)",
+      "Edit(//opt/**)",
+      "Read(~/.netrc)",
+      "Read(~/.ssh/**)",
+      "Bash(rm */media/disk/*)",
+      "Bash(rm */data/databases/*)",
+      "Bash(rmdir */media/disk/*)",
+      "Bash(rmdir */data/databases/*)",
+      "Bash(mv */media/disk/*)",
+      "Bash(mv */data/databases/*)",
+      "Bash(mkdir */media/disk/*)",
+      "Bash(mkdir */data/databases/*)",
+      "Bash(touch */media/disk/*)",
+      "Bash(touch */data/databases/*)",
+      "Bash(ln */media/disk/*)",
+      "Bash(ln */data/databases/*)",
+      "Bash(chmod */media/disk/*)",
+      "Bash(chmod */data/databases/*)",
+      "Bash(chgrp */media/disk/*)",
+      "Bash(chgrp */data/databases/*)",
+      "Bash(truncate */media/disk/*)",
+      "Bash(truncate */data/databases/*)",
+      "Bash(tee */media/disk/*)",
+      "Bash(tee */data/databases/*)",
+      "Bash(sed -i*/media/disk/*)",
+      "Bash(sed -i*/data/databases/*)",
+      "Bash(find */media/disk/* -delete*)",
+      "Bash(find */data/databases/* -delete*)",
+      "Bash(code tunnel *)",
+      "Bash(*/code tunnel *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no_notebooks_login.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

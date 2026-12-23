@@ -13,7 +13,7 @@ Research code for soil water / surface soil moisture (SWF = surface water fracti
 - **Never execute notebooks on the login node** (`nbconvert --execute`, nbclient, ipython on exported code, even tiny smoke tests): the Jupyter kernel always dies there because of the server, not the code. Notebooks run only as Slurm jobs on a compute node: `sbatch slurm/run_notebook.slurm notebooks/<name>.ipynb` (batch) or interactively via `slurm/start_jupyter.sh` (submits/reuses `slurm/jupyter.slurm`, waits, prints the URL for VS Code "Existing Jupyter Server"; `--stop` cancels). Static checks without a kernel (e.g. `ast.parse` of the code cells) are fine.
 - `src/swf` is NOT installed in the environment: `scripts/harmonisation.py` inserts `src/` into `sys.path`. Scripts also import each other flatly (`from windsat_grid import ...`, `from cube_common import ...`), so they are run as `python scripts/<x>.py` (scripts/ on the path), not as a package.
 - `tests/` and `docs/` are empty; pytest is configured (`testpaths = ["tests"]`) but there are no tests yet.
-- Paths: `configs/paths.yaml` is local/untracked (template `configs/paths.example.yaml`). Large data stays outside the repo. Notebook outputs are stripped by an nbstripout git filter.
+- Paths: the harmonisation reads `scripts/harmonisation_config.yaml`; the other scripts use command-line options and defaults in the code. Large data stays outside the repo. Notebook outputs are stripped by an nbstripout git filter.
 
 ## Pipeline architecture
 
@@ -28,6 +28,18 @@ Research code for soil water / surface soil moisture (SWF = surface water fracti
 
 ## Conventions and decisions to respect
 
-- Final products go to `/media/disk/databases/SWF_harmonised`; `/data/users/...` only for tests. The pipeline aborts rather than overwrite an existing cube/version.
-- Datacube filter decisions: no explicit Arctic mask; sea = `glwd_class == 255` (GLWD v2 no-data); default QA = none (`lpdr_qc_ok` is redundant with the vsm/fwns fill filters); `lpdr_quality_flag` / `lpdr_qa_warning` are for filtering/diagnostics only and must never be model features (QA bit 6 derives from water fraction → target leakage). Unlike the thesis, rows are not dropped for NaNs in other columns.
+- Final products go to `/media/disk/databases/SWF_harmonised`; `/data/users/mvelasco` (limited space) is for personal use: tests, small validations, models, personal documents. Large production data always goes to the shared databases folder. The pipeline aborts rather than overwrite an existing cube/version.
+- Datacube filter decisions: no explicit Arctic mask; sea = `glwd_class == 255` (GLWD v2 no-data); default QA = none (`lpdr_qc_ok` is redundant with the vsm/fwns fill filters); `lpdr_quality_flag` / `lpdr_qa_warning` are for filtering/diagnostics only and must never be model features (QA bit 6 derives from water fraction → target leakage). The export keeps only non-sea, non-coastal rows with valid `vsm`, `fwns` and `tbboa_de_lannoy19H`; unlike the thesis, rows are not dropped for NaNs in any other column.
 - Water emissivity constant 0.288760 is confirmed.
+
+## Checks (safe on the login node)
+
+- Python syntax: `python -m compileall -q scripts src`
+- Slurm syntax: `for f in slurm/*.slurm slurm/*.sh; do bash -n "$f"; done`
+- There are no tests yet: say so instead of claiming that a change is tested.
+
+## Gotchas
+
+- `fw` is the 30-day smoothed water fraction and `fwns` the non-smoothed one (LPDR v3.1 guide). Some docstrings still say "snow correction".
+- `environment.yml` is incomplete: dask, zarr, pyarrow, rasterio, earthaccess and pyproj are used but not listed.
+- Notebooks are `03_Analysis.ipynb` and `04_Training.ipynb`; some comments still use their old names.
