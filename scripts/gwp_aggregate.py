@@ -6,7 +6,7 @@ of 120 x 120 pixels: every count is a plain block sum, with no reprojection and 
 The three layers are read together in strips of STRIP rows on a thread pool, and the result
 is turned to the WindSat orientation (rows south -> north, lon 0..360).
 
-Layer codes (inferred from the data in notebooks/02_Raw_satellite_exploration.ipynb, sec. 3.2):
+Layer codes (inferred from the data in notebooks/01_Data.ipynb, sec. 3.4):
     water        0 / 1 (no gaps: unobserved pixels are gap-filled from other dates)
     obs          1 observed, 0 gap-filled (both inside the "domain" where water can occur),
                  101 land outside the domain (also all land north of 70 N), 102 ocean
@@ -14,10 +14,11 @@ Layer codes (inferred from the data in notebooks/02_Raw_satellite_exploration.ip
                  101/102 as obs
 
 Stored per cell (see VARIABLES): the pixel counts, the reliability sum and derived fractions.
-gwp_swf = water / all land of the cell (as LPDR fw; notebook 02, sec. 3.4), NaN where the cell
+gwp_swf = water / all land of the cell (as LPDR fw; notebook 01, sec. 3.6), NaN where the cell
 has no land or its centre is outside 70 S..70 N (the product does not map water there).
 
-This is the port of _gwp_strip / gwp_pass from notebook 02; it is used by process_gwp.py
+It started as a port of the full-resolution pass of the raw-data notebook (now notebook 01, which
+maps its output in sec. 3.6); it is used by process_gwp.py
 (one day per Slurm array task) and check_gwp.py.
 """
 

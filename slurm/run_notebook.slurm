@@ -10,9 +10,9 @@
 # the kernel dies there). The executed copy, with outputs, goes to outputs/executed/; the
 # notebook in notebooks/ is left untouched.
 #
-#   sbatch slurm/run_notebook.slurm notebooks/05_Model_training.ipynb
-#   SWF_TEST=1 sbatch slurm/run_notebook.slurm notebooks/04_Data_analysis.ipynb   # January 2017 test data
-#   sbatch --cpus-per-task=16 --mem=128G --time=24:00:00 slurm/run_notebook.slurm notebooks/04_Data_analysis.ipynb
+#   sbatch slurm/run_notebook.slurm notebooks/04_Model_training.ipynb
+#   SWF_TEST=1 sbatch slurm/run_notebook.slurm notebooks/03_Data_analysis.ipynb   # January 2017 test data
+#   sbatch --cpus-per-task=16 --mem=128G --time=24:00:00 slurm/run_notebook.slurm notebooks/03_Data_analysis.ipynb
 #
 # Run from the repo root (logs/ and outputs/ are relative to it).
 set -euo pipefail

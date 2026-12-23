@@ -1,7 +1,7 @@
 """Daily harmonisation of WindSat, LPDR and static land cover on the project's 0.25 deg grid.
 
 Production logic shared by scripts/run_harmonisation.py (one day per Slurm array task) and
-notebooks/03_Harmonisation.ipynb (single-day test), so both run exactly the same code. It is a
+notebooks/02_Harmonisation.ipynb (single-day test), so both run exactly the same code. It is a
 cleaned-up port of the MSc thesis notebook (1-Data_preprocessing.ipynb, sections 0.3 and 3, in
 the thesis repository https://github.com/marcvem2AED/TFM_MCD_MarcVelascoMateu); the differences are listed in the docstrings and in the README written next to the data.
 

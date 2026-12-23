@@ -3,8 +3,8 @@
 1440 x 720 cells, cell centres at longitude 0.125 .. 359.875 deg E and latitude
 -89.875 .. 89.875 deg N, rows stored south -> north (as in the WindSat NetCDF files).
 The grid is checked against the WindSat files, and other layers are aligned to it, in
-notebooks/01_Data_download.ipynb (section 6.3, land cover) and
-notebooks/02_Raw_satellite_exploration.ipynb (section 5.4, MOD44W 0.25 deg preview).
+notebooks/01_Data.ipynb (section 6.3, land cover orientation; sections 3.6, 4.6 and 5.6,
+0.25 deg previews of the 250 m products).
 """
 
 import numpy as np

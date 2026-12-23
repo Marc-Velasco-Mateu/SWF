@@ -2,7 +2,7 @@
 
 The ESA CCI / C3S land cover maps use the UN-LCCS legend (codes 0-220, names in the
 ESACCI_LC_legend.json file next to the map). ESA_GROUPS gathers the codes into broader groups
-for maps and summaries (first defined in notebooks/02_Raw_satellite_exploration.ipynb, section 6).
+for maps and summaries (first defined in notebooks/01_Data.ipynb, section 6).
 Flooded vegetation (160, 170, 180) and water (210) are groups of their own, since they are the
 classes closest to surface water.
 

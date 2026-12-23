@@ -16,7 +16,7 @@
 # Usage (Slurm does not create the output directory, so create logs/ first):
 #   cd ~/projects/SWF && mkdir -p logs && sbatch slurm/download_windsat.slurm
 #
-# See notebooks/01_Data_download.ipynb for the rationale and dataset description.
+# See notebooks/01_Data.ipynb (section 2) for the rationale and dataset description.
 
 set -euo pipefail
 umask 002

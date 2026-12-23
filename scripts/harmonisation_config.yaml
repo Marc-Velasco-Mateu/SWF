@@ -29,7 +29,7 @@ inputs:
     crs: "+proj=cea +lon_0=0 +lat_ts=30 +x_0=0 +y_0=0 +R=6371228 +units=m +no_defs"
     fill: -999.0
     qa_fill: 255
-    # band number (1-based) -> output variable name (notebook 02, section 1.2)
+    # band number (1-based) -> output variable name (notebook 01, section 1.4)
     bands:
       1: fw        # fractional open water (snow/ice corrected)
       2: fwns      # fractional open water, no snow correction
@@ -39,7 +39,7 @@ inputs:
       6: vsm       # volumetric soil moisture (cm3/cm3)
       7: VPD       # vapour pressure deficit (Pa)
     vod_raw_max: 3.0   # VOD_norm = VOD / vod_raw_max, used for the LUT bins (thesis)
-    # Independent reference used only to validate the reprojection (notebook 03, section 3): LPDR
+    # Independent reference used only to validate the reprojection (notebook 02, section 3): LPDR
     # already on the 0.25 deg grid (north-up from -180 deg, 7 bands, no QA), 2017 only. It is the
     # LPDR input the SurfaceWaterFraction ATBD code read (its remote path /data/databases/LPDR_v3_2017_025deg/);
     # the tool that produced it is not in that repository. Not used by the production pipeline.
@@ -64,7 +64,7 @@ inputs:
     esa_cci_version: "C3S v2.1.1"
     # How each file is stored relative to the WindSat grid (rows south -> north, lon from 0 deg):
     #   flip_ns: rows are north -> south;  roll_180: columns start at -180 deg.
-    # Checked in notebooks/01_Data_download.ipynb section 6.3 and notebook 02 section 6.
+    # Checked in notebooks/01_Data.ipynb section 6.3 (against this block).
     # The ESA entries are also checked at every run: load_landcover compares the ESA land mask
     # with a reference land mask (WindSat fland_10 >= 0.5, or the IGBP land mask) for the four
     # flip/roll combinations and stops with an error if the configured one is not the best.
@@ -111,7 +111,7 @@ windsat:
 # Quality control: stored as 0/1 mask variables (1 = good); data are NOT nulled unless mask_data.
 # ---------------------------------------------------------------------------
 qc:
-  # TODO: verify against the LPDR v3 user guide. Notebook 02 (section 1.2) shows values 1, 2, 4
+  # TODO: verify against the LPDR v3 user guide. Notebook 01 (section 1.4) shows values 1, 2, 4
   # (all bands at fill) and 16 (VOD/vsm/VPD at fill); 32, 64, 128 keep valid data (warnings).
   lpdr_qa_bad_bits: [0, 1, 2, 3, 4]
   # WindSat quality_flag bits (flag_meaning attribute): 0 not a valid observation, 4 RFI.

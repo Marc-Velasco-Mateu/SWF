@@ -1,6 +1,6 @@
 """Helpers to explore the raw MODIS water products downloaded by scripts/download_modis.py.
 
-Used by notebooks/02_Raw_satellite_exploration.ipynb (sections 4 and 5). Covers:
+Used by notebooks/01_Data.ipynb (sections 4 and 5). Covers:
   - where the files are (read from slurm/download_modis.slurm) and an inventory of them;
   - HDF4-EOS subdatasets: listing, metadata, reading a layer with its georeference;
   - the value meanings stored in the files (Legend / description attributes);
@@ -335,7 +335,7 @@ def _quiet(func):
 
 @_quiet
 def mcdwd_tile_maps(path, layers, flood_layers, step=40, cell=120):
-    """One MCDWD tile for the global maps of notebook 02.
+    """One MCDWD tile for the global maps of notebook 01.
 
     Returns (h, v, sub, counts): sub = {layer: every `step`-th pixel}, counts = {flood layer:
     (water pixels (classes 1-3), valid pixels (classes 0-3)) per cell x cell block}. The tile
@@ -357,7 +357,7 @@ def mcdwd_tile_maps(path, layers, flood_layers, step=40, cell=120):
 @_quiet
 def mod44w_tile_maps(path, layers, step=40, water_values=(3, 4, 5), valid_values=(1, 2, 3, 4, 5),
                      count_layer="seven_class"):
-    """One MOD44W tile for the global maps of notebook 02.
+    """One MOD44W tile for the global maps of notebook 01.
 
     Returns (h, v, sub, idx, n_water, n_valid): sub = {layer: every `step`-th pixel}, and the
     0.25 deg cells (flat indices on the WindSat grid, see sin_tile_to_025) that receive pixels

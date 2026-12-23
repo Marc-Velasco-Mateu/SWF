@@ -136,7 +136,7 @@ One NetCDF-4 file per day, `YYYY/gwp_swf_YYYYMMDD_025deg.nc`, for {args.start} .
   re-download them with `scripts/download_gwp.py` if needed.
 - **Coverage:** GWP maps water only in 70 S .. 70 N (north of 70 N all land is coded 101). `gwp_swf` is NaN
   for cells whose centre is outside that band, and for cells without land (open ocean).
-- **Codes** (inferred in `notebooks/02_Raw_satellite_exploration.ipynb`, sec. 3.2): obs 1 = observed,
+- **Codes** (inferred in `notebooks/01_Data.ipynb`, sec. 3.4): obs 1 = observed,
   0 = gap-filled (both in the "domain" where water can occur), 101 = land outside the domain, 102 = ocean.
   The water layer has no gaps.
 - **Code:** `scripts/process_gwp.py`, `scripts/gwp_aggregate.py` (repository SWF, commit {git_commit()}).
